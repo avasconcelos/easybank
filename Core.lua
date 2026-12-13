@@ -90,8 +90,15 @@ end
 -- would otherwise share one entry, each login writing over the other's.
 local function RealmName()
     local realm = GetRealmName and GetRealmName()
-    if (not realm or realm == "") and UnitFullName then realm = select(2, UnitFullName("player")) end
     return type(realm) == "string" and realm or ""
+end
+
+-- The character's whole name, as the game gives it: "Coxinha Podre".
+local function FullName(name)
+    local rest
+    if UnitFullName then rest = select(2, UnitFullName("player")) end
+    if type(rest) == "string" and rest ~= "" and rest ~= RealmName() then return name .. " " .. rest end
+    return name
 end
 
 local function InitCharacter()
@@ -115,7 +122,7 @@ local function InitCharacter()
         end
     end
     char = char or { bags = {}, bank = {}, bagList = {}, bankList = {} }
-    char.name, char.realm = name, realm
+    char.name, char.realm, char.fullName = name, realm, FullName(name)
     if type(class) == "string" then char.class = class end
     ns.db.chars[key] = char
     ns.char, ns.charKey = char, key
@@ -135,7 +142,8 @@ function ns.Characters()
     table.sort(keys, function(a, b)
         if a == ns.charKey then return true end
         if b == ns.charKey then return false end
-        return ns.db.chars[a].name < ns.db.chars[b].name
+        local ca, cb = ns.db.chars[a], ns.db.chars[b]
+        return (ca.fullName or ca.name) < (cb.fullName or cb.name)
     end)
     return keys
 end

@@ -564,7 +564,13 @@ do
     equal(saved.chars["Coxinha-"], nil, "an entry kept without a realm goes")
     local mine = saved.chars["Player-6924-0526E354"]
     check(mine and mine.bank[LINEN] == nil, "and isn't taken as this character's")
-    equal(mine.realm, "Podre", "the realm comes from the character's full name")
+    equal(mine.fullName, "Coxinha Podre", "the character's whole name is kept")
+    EasyBank_Toggle()
+    local shown = false
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "text") == "|cff8788eeCoxinha Podre|r" then shown = true end
+    end
+    check(shown, "and shown, whole")
     UnitFullName = nil
 
     Login(saved, "MAGE", "Player-6800-01907C7F")
@@ -578,9 +584,9 @@ do
     local names = {}
     for _, frame in ipairs(game.frames) do
         local text = rawget(frame, "text")
-        if type(text) == "string" and text:find("Coxinha (", 1, true) then names[text] = true end
+        if type(text) == "string" then names[text] = true end
     end
-    check(names["|cff3fc7ebCoxinha (Mage)|r"], "the button names it with its class, the realm being unknown")
+    check(names["|cff3fc7ebCoxinha|r"], "a name unlike any other is shown as it is")
     LOCALIZED_CLASS_NAMES_MALE, UnitGUID = nil, nil
 end
 
