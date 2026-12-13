@@ -23,9 +23,8 @@ jobs:
           sudo apt-get install -y lua5.1
           lua5.1 tests/run.lua
 
-      # Uploads to CurseForge once EasyBank.toc has an "## X-Curse-Project-ID"
-      # line and the repository has the CF_API_TOKEN secret; until then, only
-      # to a GitHub release.
+      # Needs the CF_API_TOKEN repository secret and the
+      # "## X-Curse-Project-ID" line in EasyBank.toc.
       - uses: BigWigsMods/packager@v2
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}

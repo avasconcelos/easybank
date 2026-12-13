@@ -3,6 +3,7 @@
 ## Notes: See what every character keeps in the bank and in the bags, from anywhere.
 ## Notes-ptBR: Veja o que cada personagem guarda no banco e nas bolsas, de qualquer lugar.
 ## Version: @project-version@
+## X-Curse-Project-ID: 1872555
 ## Category: Inventory
 ## Category-ptBR: Inventário
 ## IconTexture: Interface\AddOns\EasyBank\Media\Icon
