@@ -95,6 +95,9 @@ local function InitCharacter()
     if type(class) == "string" then char.class = class end
     ns.db.chars[key] = char
     ns.char, ns.charKey = char, key
+    -- Each login opens on the character playing: the one picked in the
+    -- window lasts until then.
+    if type(ns.db.view) == "table" then ns.db.view.char = key end
 end
 
 --------------------------------------------------------------------------------

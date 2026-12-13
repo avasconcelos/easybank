@@ -301,37 +301,89 @@ function ns.Refresh()
 end
 
 --------------------------------------------------------------------------------
--- The character button: a menu of the characters where the client has one,
--- otherwise each click goes to the next.
+-- The character button opens a list of its own under it: "All characters",
+-- then each character, the one shown ticked. The game's own menus are left
+-- alone: this client's don't always fill in.
 --------------------------------------------------------------------------------
+
+local MENU_ROW, MENU_PAD = 20, 8
+local menu
 
 local function Choose(key)
     View().char = key
     ns.Refresh()
 end
 
+local function MenuRow(i)
+    local row = menu.rows[i]
+    if row then return row end
+    row = CreateFrame("Button", nil, menu)
+    row:SetHeight(MENU_ROW)
+    row:SetPoint("TOPLEFT", MENU_PAD, -MENU_PAD - (i - 1) * MENU_ROW)
+    row:SetPoint("RIGHT", menu, "RIGHT", -MENU_PAD, 0)
+    row.check = row:CreateTexture(nil, "ARTWORK")
+    row.check:SetSize(16, 16)
+    row.check:SetPoint("LEFT")
+    row.check:SetTexture([[Interface\Buttons\UI-CheckBox-Check]])
+    row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    row.label:SetPoint("LEFT", row.check, "RIGHT", 4, 0)
+    row.label:SetJustifyH("LEFT")
+    local light = row:CreateTexture(nil, "HIGHLIGHT")
+    light:SetAllPoints()
+    light:SetTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]])
+    light:SetBlendMode("ADD")
+    row:SetScript("OnClick", function(self)
+        menu:Hide()
+        Choose(self.key)
+    end)
+    menu.rows[i] = row
+    return row
+end
+
+local function BuildMenu()
+    menu = CreateFrame("Frame", "EasyBankCharacterMenu", window, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    menu:SetFrameStrata("DIALOG")
+    menu:SetToplevel(true)
+    -- Clicks between the rows don't fall through to the window.
+    menu:EnableMouse(true)
+    if menu.SetBackdrop then
+        menu:SetBackdrop({
+            bgFile = [[Interface\Tooltips\UI-Tooltip-Background]],
+            edgeFile = [[Interface\Tooltips\UI-Tooltip-Border]],
+            tile = true, tileSize = 16, edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        menu:SetBackdropColor(0, 0, 0, 0.92)
+        menu:SetBackdropBorderColor(0.6, 0.6, 0.6)
+    end
+    menu.rows = {}
+    menu:Hide()
+    -- Escape closes it.
+    if UISpecialFrames then table.insert(UISpecialFrames, "EasyBankCharacterMenu") end
+end
+
 local function OpenCharacters(owner)
-    local view = View()
-    local keys = ns.Characters()
-    if MenuUtil and MenuUtil.CreateContextMenu then
-        local ok = pcall(MenuUtil.CreateContextMenu, owner, function(_, root)
-            local function Radio(text, key)
-                root:CreateRadio(text, function() return View().char == key end, function() Choose(key) end)
-            end
-            Radio(L.ALL_CHARACTERS, "all")
-            for _, key in ipairs(keys) do Radio(ClassColored(ns.db.chars[key]), key) end
-        end)
-        if ok then return end
+    if menu and menu:IsShown() then
+        menu:Hide()
+        return
     end
-    local order = { "all" }
-    for _, key in ipairs(keys) do order[#order + 1] = key end
-    for i, key in ipairs(order) do
-        if key == view.char then
-            Choose(order[i % #order + 1])
-            return
-        end
+    if not menu then BuildMenu() end
+    local options = { "all" }
+    for _, key in ipairs(ns.Characters()) do options[#options + 1] = key end
+    local width = 0
+    for i, key in ipairs(options) do
+        local row = MenuRow(i)
+        row.key = key
+        row.label:SetText(key == "all" and L.ALL_CHARACTERS or ClassColored(ns.db.chars[key]))
+        row.check:SetShown(View().char == key)
+        width = math.max(width, row.label:GetStringWidth() or 0)
+        row:Show()
     end
-    Choose(order[1])
+    for i = #options + 1, #menu.rows do menu.rows[i]:Hide() end
+    menu:SetSize(width + 20 + MENU_PAD * 2 + 8, #options * MENU_ROW + MENU_PAD * 2)
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPRIGHT", owner, "BOTTOMRIGHT", 0, -2)
+    menu:Show()
 end
 
 --------------------------------------------------------------------------------

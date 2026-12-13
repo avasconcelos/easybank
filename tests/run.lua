@@ -165,9 +165,10 @@ local function Put(bag, slot, itemID, stack, quality)
 end
 
 -- Loads the addon and logs in, with saved data from an earlier session.
-local function Start(saved)
+local function Start(saved, player)
     ResetGame()
     InstallGame()
+    game.player = player or game.player
     EasyBankDB = saved
     local ns = LoadAddon()
     Fire("ADDON_LOADED", ADDON)
@@ -390,8 +391,39 @@ do
     ns.char.bankAt, ns.char.bankSlots = nil, nil
 
     Frame("EasyBankFrameTab3").scripts.OnClick()
-    EasyBankDB.view.char = "all"
-    ns.Refresh()
+
+    -- The character button opens a list: All characters, then each one.
+    local charButton
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "text") == "|cff8788eeCoxinha|r" and frame.scripts.OnClick then charButton = frame end
+    end
+    check(charButton ~= nil, "the character button names the character shown, in class color")
+    charButton.scripts.OnClick(charButton)
+    local menu = Frame("EasyBankCharacterMenu")
+    check(menu and menu:IsShown(), "and opens the list of characters")
+    local rows = {}
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "key") and frame.shown and rawget(frame, "label") then rows[#rows + 1] = frame end
+    end
+    equal(#rows, 3, "all characters, then each one")
+    equal(rows[1].label.text, "All characters", "first, all of them")
+    equal(rows[2].label.text, "|cff8788eeCoxinha|r", "then the one playing")
+    equal(rows[3].label.text, "|cff3fc7ebPastel|r", "then the others")
+    check(rows[2].check.shown and not rows[3].check.shown, "the one shown is ticked")
+
+    rows[3].scripts.OnClick(rows[3])
+    check(not menu:IsShown(), "picking one closes the list")
+    equal(EasyBankDB.view.char, "Pastel-Forever", "and shows that character")
+    equal(ShownSlots(), "Linen Cloth x34, Minor Healing Potion x5", "with its bags and bank (saved before slots were kept: added up)")
+
+    charButton = nil
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "text") == "|cff3fc7ebPastel|r" and frame.scripts.OnClick then charButton = frame end
+    end
+    check(charButton ~= nil, "the button now names that character")
+    charButton.scripts.OnClick(charButton)
+    rows[1].scripts.OnClick(rows[1])
+    equal(EasyBankDB.view.char, "all", "All characters")
     equal(ShownSlots(), "Linen Cloth x44, Minor Healing Potion x5", "everything of every character")
 
     -- The tooltip says who has it, and where.
@@ -409,6 +441,17 @@ do
     check(not window:IsShown(), "/eb closes it again")
     SlashCmdList.EASYBANK("")
     equal(window.selectedTab, 3, "the tab chosen is kept")
+
+    -- Another character logs in: the window opens on them, not on the one
+    -- picked before.
+    EasyBankDB.view.char = "Pastel-Forever"
+    local saved = EasyBankDB
+    ns = Start(saved, "Pastel")
+    equal(EasyBankDB.view.char, "Pastel-Forever", "the character logging in is shown")
+    saved.view.char = "all"
+    ns = Start(saved, "Coxinha")
+    equal(EasyBankDB.view.char, "Coxinha-Forever", "each login opens on the character playing")
+    equal(EasyBankDB.view.tab, "all", "the tab chosen stays")
 
     SlashCmdList.EASYBANK("minimap")
     equal(EasyBankDB.minimap.hide, true, "/eb minimap hides the minimap button")
