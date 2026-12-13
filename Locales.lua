@@ -3,6 +3,8 @@ local _, ns = ...
 local L = {
     ERROR = "something could not be set up: %s",
     TITLE = "EasyBank",
+    BINDING_TOGGLE = "Open or close EasyBank",
+    KEY_TAKEN = "%s is already taken (%s): pick a key for EasyBank in Key Bindings, under AddOns.",
     TAB_BANK = "Bank",
     TAB_BAGS = "Bags",
     TAB_ALL = "All",
@@ -25,6 +27,7 @@ local L = {
     MOMENTS = "moments",
     HELP = {
         "/eb - open or close the window",
+        "Ctrl+B - open or close the window (Key Bindings, under AddOns, changes it)",
         "/eb minimap - show or hide the minimap button",
     },
 }
@@ -32,6 +35,8 @@ local L = {
 if GetLocale() == "ptBR" then
     L.ERROR = "algo n√£o p√¥de ser montado: %s"
     L.TAB_BANK = "Banco"
+    L.BINDING_TOGGLE = "Abrir ou fechar o EasyBank"
+    L.KEY_TAKEN = "%s j· est· em uso (%s): escolha uma tecla para o EasyBank em Teclas de atalho, em AddOns."
     L.TAB_BAGS = "Bolsas"
     L.TAB_ALL = "Tudo"
     L.SEARCH = "Buscar item"
@@ -49,6 +54,7 @@ if GetLocale() == "ptBR" then
     L.MOMENTS = "instantes"
     L.HELP = {
         "/eb - abre ou fecha a janela",
+        "Ctrl+B - abre ou fecha a janela (d· pra trocar em Teclas de atalho, em AddOns)",
         "/eb minimap - mostra ou esconde o bot√£o do minimapa",
     }
 end

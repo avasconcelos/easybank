@@ -416,5 +416,71 @@ do
     equal(EasyBankDB.minimap.hide, false, "and shows it again")
 end
 
+---------------------------------------------------------------------------
+-- The key binding
+---------------------------------------------------------------------------
+do
+    local bindings, saved
+    local function Install(start)
+        bindings, saved = start, 0
+        GetBindingAction = function(key) return bindings[key] or "" end
+        GetBindingKey = function(action)
+            for key, a in pairs(bindings) do
+                if a == action then return key end
+            end
+        end
+        SetBinding = function(key, action)
+            bindings[key] = action
+            return true
+        end
+        SaveBindings = function(set) saved = set end
+        GetCurrentBindingSet = function() return 2 end
+        InCombatLockdown = function() return game.combat end
+    end
+    local function Said(text)
+        for _, line in ipairs(game.printed) do
+            if line:find(text, 1, true) then return true end
+        end
+        return false
+    end
+
+    Install({})
+    Start(nil)
+    equal(bindings["CTRL-B"], "EASYBANK_TOGGLE", "Ctrl+B is set for it on the first login")
+    equal(saved, 2, "and saved with the character's bindings")
+    equal(BINDING_NAME_EASYBANK_TOGGLE, "Open or close EasyBank", "the Key Bindings list names it")
+    EasyBank_Toggle()
+    local window
+    for _, frame in ipairs(game.frames) do
+        if frame.name == "EasyBankFrame" then window = frame end
+    end
+    check(window and window:IsShown(), "and it opens the window")
+
+    Install({})
+    Start({ keySet = true })
+    equal(bindings["CTRL-B"], nil, "once set, a key cleared in Key Bindings stays cleared")
+
+    Install({ ["CTRL-B"] = "SOMETHING_ELSE" })
+    Start(nil)
+    equal(bindings["CTRL-B"], "SOMETHING_ELSE", "a key already taken is left alone")
+    check(Said("Ctrl+B is already taken (SOMETHING_ELSE)"), "and it says so")
+
+    Install({ ["SHIFT-X"] = "EASYBANK_TOGGLE" })
+    Start(nil)
+    equal(bindings["CTRL-B"], nil, "a key already chosen for it is kept")
+
+    Install({})
+    ResetGame()
+    InstallGame()
+    game.combat = true
+    EasyBankDB = nil
+    LoadAddon()
+    Fire("ADDON_LOADED", ADDON)
+    Fire("PLAYER_LOGIN")
+    equal(bindings["CTRL-B"], nil, "nothing changes in combat")
+    check(not EasyBankDB.keySet, "and the next login tries again")
+    GetBindingAction, GetBindingKey, SetBinding, SaveBindings, GetCurrentBindingSet, InCombatLockdown = nil, nil, nil, nil, nil, nil
+end
+
 io.write(("%d checks, %d failed\n"):format(checks, failures))
 if failures > 0 then os.exit(1) end

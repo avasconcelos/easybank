@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="EASYBANK_TOGGLE" header="EASYBANK" category="ADDONS">
+        EasyBank_Toggle()
+    </Binding>
+</Bindings>

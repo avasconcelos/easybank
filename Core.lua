@@ -5,6 +5,33 @@ local function Print(msg)
     print("|cff33ff99EasyBank|r: " .. msg)
 end
 ns.Print = Print
+--------------------------------------------------------------------------------
+-- The key binding (Bindings.xml): in the game's Key Bindings, under AddOns.
+-- Ctrl+B is set for it once, on the first login with it, when the key is free;
+-- changed or cleared there afterwards, it stays so.
+--------------------------------------------------------------------------------
+
+BINDING_HEADER_EASYBANK = "EasyBank"
+BINDING_NAME_EASYBANK_TOGGLE = L.BINDING_TOGGLE
+function EasyBank_Toggle() ns.Try(ns.ToggleWindow) end
+
+local DEFAULT_KEY = "CTRL-B"
+
+function ns.SetDefaultBinding()
+    if ns.db.keySet or not (SetBinding and GetBindingAction and GetBindingKey) then return end
+    -- Bindings can't change in combat: the next login tries again.
+    if InCombatLockdown and InCombatLockdown() then return end
+    ns.db.keySet = true
+    if GetBindingKey("EASYBANK_TOGGLE") then return end
+    local taken = GetBindingAction(DEFAULT_KEY)
+    if taken and taken ~= "" then
+        Print(L.KEY_TAKEN:format("Ctrl+B", _G["BINDING_NAME_" .. taken] or taken))
+        return
+    end
+    if SetBinding(DEFAULT_KEY, "EASYBANK_TOGGLE") and SaveBindings and GetCurrentBindingSet then
+        SaveBindings(GetCurrentBindingSet())
+    end
+end
 
 -- The window, minimap button and tooltip are extras: one of them failing must
 -- not take the others down with it.
@@ -208,6 +235,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         InitCharacter()
         ns.StartScanner()
         ns.Try(ns.SetupMinimap)
+        ns.Try(ns.SetDefaultBinding)
     end
 end)
 
