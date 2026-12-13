@@ -195,18 +195,35 @@ local function Keys(view)
     return { view.char }
 end
 
--- The strip's line: when the bank was last seen.
+-- "Bags: 12 free of 80": red when full, orange when nearly.
+local function FreeText(label, slots)
+    if type(slots) ~= "table" or not slots.total then return nil end
+    local color = slots.free == 0 and "|cffff5555" or slots.free <= 4 and "|cffff9933" or "|cff33dd33"
+    return L.FREE:format(label, color, slots.free, slots.total)
+end
+
+-- The strip's line: the free slots of the bags and the bank, and when the
+-- bank was last seen.
 local function StatusText(view)
-    if view.tab == "bags" then return "" end
     if view.char == "all" then
+        if view.tab == "bags" then return "" end
         for _, key in ipairs(ns.Characters()) do
             if not ns.db.chars[key].bankAt then return L.BANK_NEVER_ALL end
         end
         return ""
     end
     local char = ns.db.chars[view.char]
-    if char.bankAt then return L.BANK_SEEN:format(ns.Ago(char.bankAt)) end
-    return L.BANK_NEVER
+    local parts = {}
+    if view.tab ~= "bank" then parts[#parts + 1] = FreeText(L.TAB_BAGS, char.bagSlots) end
+    if view.tab ~= "bags" then
+        if char.bankAt then
+            parts[#parts + 1] = FreeText(L.TAB_BANK, char.bankSlots)
+            parts[#parts + 1] = L.BANK_SEEN:format(ns.Ago(char.bankAt))
+        else
+            parts[#parts + 1] = L.BANK_NEVER
+        end
+    end
+    return table.concat(parts, "  ·  ")
 end
 
 local function EmptyText(view)

@@ -51,15 +51,19 @@ local function RememberItem(itemID, info)
     ns.db.items[itemID] = item
 end
 
--- Counts every item in these containers; false when the game can't be read.
+-- Counts every item in these containers, and their slots: free and in all.
+-- Nothing when the game can't be read.
 local function Read(containers, into)
     local container = C_Container
-    if not (container and container.GetContainerNumSlots and container.GetContainerItemInfo) then return false end
+    if not (container and container.GetContainerNumSlots and container.GetContainerItemInfo) then return end
     Wipe(into)
+    local free, total = 0, 0
     for _, bag in ipairs(containers) do
         local ok, slots = pcall(container.GetContainerNumSlots, bag)
         for slot = 1, ok and type(slots) == "number" and slots or 0 do
             local info = container.GetContainerItemInfo(bag, slot)
+            total = total + 1
+            if not info then free = free + 1 end
             local itemID, stack = info and info.itemID, info and info.stackCount
             if type(itemID) == "number" and type(stack) == "number" and not ns.IsSecret(itemID) then
                 into[itemID] = (into[itemID] or 0) + stack
@@ -67,18 +71,20 @@ local function Read(containers, into)
             end
         end
     end
-    return true
+    return { free = free, total = total }
 end
 
 local bankOpen = false
 
 local function ReadBags()
-    if Read(BagContainers(), ns.char.bags) then ns.char.bagsAt = time() end
+    local slots = Read(BagContainers(), ns.char.bags)
+    if slots then ns.char.bagsAt, ns.char.bagSlots = time(), slots end
 end
 
 -- At closing the bank's contents may already be gone, so it is only read open.
 local function ReadBank()
-    if bankOpen and Read(BankContainers(), ns.char.bank) then ns.char.bankAt = time() end
+    local slots = bankOpen and Read(BankContainers(), ns.char.bank)
+    if slots then ns.char.bankAt, ns.char.bankSlots = time(), slots end
 end
 
 local queued = false

@@ -67,7 +67,11 @@ local function NewWidget(name)
     function widget:GetStringWidth() return 50 end
     function widget:GetFontString() return nil end
     function widget:HasFocus() return false end
-    function widget:CreateFontString() return NewWidget() end
+    function widget:CreateFontString()
+        local text = NewWidget()
+        game.frames[#game.frames + 1] = text
+        return text
+    end
     function widget:CreateTexture() return NewWidget() end
     return setmetatable(widget, { __index = function() return function() end end })
 end
@@ -234,6 +238,10 @@ do
     equal(char.bank[COPPER], 7, "and its bags")
     equal(char.bags[LINEN], nil, "bank items are not taken for bags")
     equal(char.bankAt, game.now, "when the bank was seen")
+    equal(char.bankSlots.total, 30, "the bank's slots: its main slots and its bags")
+    equal(char.bankSlots.free, 28, "and how many are free")
+    equal(char.bagSlots.free, 22, "the bags' free slots")
+    equal(char.bagSlots.total, 22, "of all their slots")
 
     game.containers[-1][1] = nil
     Changed("PLAYERBANKSLOTS_CHANGED")
@@ -309,6 +317,15 @@ local function Frame(name)
     return found
 end
 
+-- The grey strip's line.
+local function Strip()
+    for _, frame in ipairs(game.frames) do
+        local text = rawget(frame, "text")
+        if type(text) == "string" and (text:find("free of", 1, true) or text:find("^Bank not") or text:find("^Open the bank")) then return text end
+    end
+    return ""
+end
+
 local function ShownSlots()
     local shown = {}
     for _, frame in ipairs(game.frames) do
@@ -330,10 +347,25 @@ do
     equal(window.selectedTab, 1, "on the bank tab")
     equal(ShownSlots(), "", "this character's bank, never opened, is empty")
     equal(EasyBankDB.view.char, "Coxinha-Forever", "showing the character playing")
+    equal(Strip(), "Bank not opened yet with this character", "the strip says the bank is still unknown")
 
     Frame("EasyBankFrameTab2").scripts.OnClick()
     equal(window.selectedTab, 2, "the bags tab")
     equal(ShownSlots(), "Linen Cloth x10", "shows the bags")
+    equal(Strip(), "Bags: |cff33dd3321|r free of 22", "with the bags' free slots")
+
+    for slot = 2, 22 do Put(slot <= 16 and 0 or 1, slot <= 16 and slot or slot - 16, COPPER, 1) end
+    Changed()
+    equal(Strip(), "Bags: |cffff55550|r free of 22", "red when they are full")
+    for slot = 2, 22 do game.containers[slot <= 16 and 0 or 1][slot <= 16 and slot or slot - 16] = nil end
+    Changed()
+
+    ns.char.bankAt, ns.char.bankSlots = game.now - 7200, { free = 3, total = 30 }
+    Frame("EasyBankFrameTab1").scripts.OnClick()
+    equal(Strip(), "Bank: |cffff99333|r free of 30  ·  seen 2 h ago", "the bank's, orange when nearly full, and when it was seen")
+    Frame("EasyBankFrameTab3").scripts.OnClick()
+    equal(Strip(), "Bags: |cff33dd3321|r free of 22  ·  Bank: |cffff99333|r free of 30  ·  seen 2 h ago", "both on the All tab")
+    ns.char.bankAt, ns.char.bankSlots = nil, nil
 
     Frame("EasyBankFrameTab3").scripts.OnClick()
     EasyBankDB.view.char = "all"
