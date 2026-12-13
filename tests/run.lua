@@ -542,13 +542,30 @@ do
         return ns
     end
 
-    -- Saved before by name: the warlock's entry.
-    local saved = { chars = { ["Coxinha-"] = { name = "Coxinha", realm = "", class = "WARLOCK",
+    -- Saved before by name and realm: taken over by that character.
+    local saved = { chars = { ["Coxinha-Forever"] = { name = "Coxinha", realm = "Forever", class = "WARLOCK",
         bags = {}, bank = { [LINEN] = 3 }, bagList = {}, bankList = {} } } }
+    ResetGame()
+    InstallGame()
+    UnitGUID = function() return "Player-1-AAA" end
+    EasyBankDB = saved
+    LoadAddon()
+    Fire("ADDON_LOADED", ADDON)
+    Fire("PLAYER_LOGIN")
+    check(saved.chars["Player-1-AAA"] and saved.chars["Player-1-AAA"].bank[LINEN] == 3,
+        "a character takes over what was kept under its name and realm")
+    equal(saved.chars["Coxinha-Forever"], nil, "and the old entry goes")
+
+    -- Saved before without a realm: any Coxinha's, maybe a mix. It goes.
+    saved = { chars = { ["Coxinha-"] = { name = "Coxinha", realm = "", class = "WARLOCK",
+        bags = {}, bank = { [LINEN] = 3 }, bagList = {}, bankList = {} } } }
+    UnitFullName = function() return "Coxinha", "Podre" end
     Login(saved, "WARLOCK", "Player-6924-0526E354")
-    check(saved.chars["Player-6924-0526E354"] and saved.chars["Player-6924-0526E354"].bank[LINEN] == 3,
-        "the warlock takes over what was kept under its name")
-    equal(saved.chars["Coxinha-"], nil, "and the old entry goes")
+    equal(saved.chars["Coxinha-"], nil, "an entry kept without a realm goes")
+    local mine = saved.chars["Player-6924-0526E354"]
+    check(mine and mine.bank[LINEN] == nil, "and isn't taken as this character's")
+    equal(mine.realm, "Podre", "the realm comes from the character's full name")
+    UnitFullName = nil
 
     Login(saved, "MAGE", "Player-6800-01907C7F")
     local keys = {}

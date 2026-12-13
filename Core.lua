@@ -101,14 +101,17 @@ local function InitCharacter()
     local guid = UnitGUID and UnitGUID("player")
     local key = (type(guid) == "string" and guid ~= "") and guid or (name .. "-" .. realm)
     local char = ns.db.chars[key]
-    if not char then
-        -- Kept by name before: taken over when it is surely this
-        -- character's, with the same name and class.
-        local old = ns.db.chars[name .. "-" .. realm]
-        if key ~= name .. "-" .. realm and old and old.name == name and old.class == class then
-            char = old
-            ns.db.chars[name .. "-" .. realm] = nil
-            if type(ns.db.view) == "table" and ns.db.view.char == name .. "-" .. realm then ns.db.view.char = key end
+    if key ~= name .. "-" .. realm then
+        -- Kept by name before. Taken over when surely this character's: the
+        -- same name, realm and class. Kept without a realm, it may be any
+        -- character of that name, a mix of them: it goes, and fills again
+        -- as each of them plays and opens the bank.
+        for oldKey, old in pairs(ns.db.chars) do
+            if oldKey ~= key and not oldKey:find("^Player%-") and old.name == name then
+                if not char and realm ~= "" and old.realm == realm and old.class == class then char = old end
+                ns.db.chars[oldKey] = nil
+                if type(ns.db.view) == "table" and ns.db.view.char == oldKey then ns.db.view.char = key end
+            end
         end
     end
     char = char or { bags = {}, bank = {}, bagList = {}, bankList = {} }
