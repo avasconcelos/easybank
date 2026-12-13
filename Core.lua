@@ -85,13 +85,34 @@ local function InitDB()
 end
 
 -- The character playing, made the current one in the saved data.
+-- Each character is kept under the game's own id for it: on this client
+-- the realm's name comes back empty, so two characters of the same name
+-- would otherwise share one entry, each login writing over the other's.
+local function RealmName()
+    local realm = GetRealmName and GetRealmName()
+    if (not realm or realm == "") and UnitFullName then realm = select(2, UnitFullName("player")) end
+    return type(realm) == "string" and realm or ""
+end
+
 local function InitCharacter()
     local name = UnitName("player")
-    local realm = (GetRealmName and GetRealmName()) or ""
-    local key = name .. "-" .. realm
-    local char = ns.db.chars[key] or { bags = {}, bank = {}, bagList = {}, bankList = {} }
-    char.name, char.realm = name, realm
+    local realm = RealmName()
     local _, class = UnitClass("player")
+    local guid = UnitGUID and UnitGUID("player")
+    local key = (type(guid) == "string" and guid ~= "") and guid or (name .. "-" .. realm)
+    local char = ns.db.chars[key]
+    if not char then
+        -- Kept by name before: taken over when it is surely this
+        -- character's, with the same name and class.
+        local old = ns.db.chars[name .. "-" .. realm]
+        if key ~= name .. "-" .. realm and old and old.name == name and old.class == class then
+            char = old
+            ns.db.chars[name .. "-" .. realm] = nil
+            if type(ns.db.view) == "table" and ns.db.view.char == name .. "-" .. realm then ns.db.view.char = key end
+        end
+    end
+    char = char or { bags = {}, bank = {}, bagList = {}, bankList = {} }
+    char.name, char.realm = name, realm
     if type(class) == "string" then char.class = class end
     ns.db.chars[key] = char
     ns.char, ns.charKey = char, key

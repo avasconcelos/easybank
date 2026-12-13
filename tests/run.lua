@@ -525,5 +525,47 @@ do
     GetBindingAction, GetBindingKey, SetBinding, SaveBindings, GetCurrentBindingSet, InCombatLockdown = nil, nil, nil, nil, nil, nil
 end
 
+---------------------------------------------------------------------------
+-- Two characters of the same name, the realm unknown (as on WoW: Forever)
+---------------------------------------------------------------------------
+do
+    local function Login(saved, class, guid)
+        ResetGame()
+        InstallGame()
+        game.class = class
+        GetRealmName = function() return "" end
+        UnitGUID = function() return guid end
+        EasyBankDB = saved
+        local ns = LoadAddon()
+        Fire("ADDON_LOADED", ADDON)
+        Fire("PLAYER_LOGIN")
+        return ns
+    end
+
+    -- Saved before by name: the warlock's entry.
+    local saved = { chars = { ["Coxinha-"] = { name = "Coxinha", realm = "", class = "WARLOCK",
+        bags = {}, bank = { [LINEN] = 3 }, bagList = {}, bankList = {} } } }
+    Login(saved, "WARLOCK", "Player-6924-0526E354")
+    check(saved.chars["Player-6924-0526E354"] and saved.chars["Player-6924-0526E354"].bank[LINEN] == 3,
+        "the warlock takes over what was kept under its name")
+    equal(saved.chars["Coxinha-"], nil, "and the old entry goes")
+
+    Login(saved, "MAGE", "Player-6800-01907C7F")
+    local keys = {}
+    for key in pairs(saved.chars) do keys[#keys + 1] = key end
+    equal(#keys, 2, "the mage of the same name is kept apart")
+    equal(saved.chars["Player-6924-0526E354"].class, "WARLOCK", "the warlock is untouched")
+    LOCALIZED_CLASS_NAMES_MALE = { WARLOCK = "Warlock", MAGE = "Mage" }
+    EasyBank_Toggle()
+    equal(saved.view.char, "Player-6800-01907C7F", "the window shows the mage")
+    local names = {}
+    for _, frame in ipairs(game.frames) do
+        local text = rawget(frame, "text")
+        if type(text) == "string" and text:find("Coxinha (", 1, true) then names[text] = true end
+    end
+    check(names["|cff3fc7ebCoxinha (Mage)|r"], "the button names it with its class, the realm being unknown")
+    LOCALIZED_CLASS_NAMES_MALE, UnitGUID = nil, nil
+end
+
 io.write(("%d checks, %d failed\n"):format(checks, failures))
 if failures > 0 then os.exit(1) end

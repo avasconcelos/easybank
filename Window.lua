@@ -43,10 +43,22 @@ local function Part(frame, key)
     if type(part) == "table" or type(part) == "userdata" then return part end
 end
 
+-- A character's name in its class color; with another of the same name,
+-- its realm too, or else its class, so the two can be told apart.
 local function ClassColored(char)
+    local label = char.name
+    for _, other in pairs(ns.db.chars) do
+        if other ~= char and other.name == char.name then
+            local tag = (char.realm and char.realm ~= "" and char.realm ~= other.realm) and char.realm
+                or (char.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[char.class])
+                or char.class
+            if tag then label = label .. " (" .. tag .. ")" end
+            break
+        end
+    end
     local color = RAID_CLASS_COLORS and char.class and RAID_CLASS_COLORS[char.class]
-    if color and color.colorStr then return "|c" .. color.colorStr .. char.name .. "|r" end
-    return char.name
+    if color and color.colorStr then return "|c" .. color.colorStr .. label .. "|r" end
+    return label
 end
 
 --------------------------------------------------------------------------------
