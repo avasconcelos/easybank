@@ -1,0 +1,192 @@
+local ADDON, ns = ...
+local L = ns.L
+
+local function Print(msg)
+    print("|cff33ff99EasyBank|r: " .. msg)
+end
+ns.Print = Print
+
+-- The window, minimap button and tooltip are extras: one of them failing must
+-- not take the others down with it.
+function ns.Try(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then Print(L.ERROR:format(tostring(err))) end
+end
+
+function ns.IsSecret(value)
+    return issecretvalue ~= nil and issecretvalue(value)
+end
+
+--------------------------------------------------------------------------------
+-- Saved data, account-wide:
+--   chars: "Name-Realm" -> { name, realm, class, bags, bank, bagsAt, bankAt }
+--          bags and bank: itemID -> how many; *At: time() they were last read
+--   items: itemID -> { name, icon, quality }, as the bags showed them, so the
+--          window needs nothing from the game's item cache
+--   minimap: LibDBIcon's place and visibility for the button
+--   windowPos: { point, relativePoint, x, y }
+--------------------------------------------------------------------------------
+
+local function Counts(t)
+    if type(t) ~= "table" then return {} end
+    for itemID, count in pairs(t) do
+        if type(itemID) ~= "number" or type(count) ~= "number" then t[itemID] = nil end
+    end
+    return t
+end
+
+local function InitDB()
+    if type(EasyBankDB) ~= "table" then EasyBankDB = {} end
+    local db = EasyBankDB
+    if type(db.chars) ~= "table" then db.chars = {} end
+    if type(db.items) ~= "table" then db.items = {} end
+    if type(db.minimap) ~= "table" then db.minimap = {} end
+    for key, char in pairs(db.chars) do
+        if type(key) ~= "string" or type(char) ~= "table" then
+            db.chars[key] = nil
+        else
+            char.bags, char.bank = Counts(char.bags), Counts(char.bank)
+            if type(char.name) ~= "string" then char.name = key:match("^[^-]+") or key end
+        end
+    end
+    for itemID, info in pairs(db.items) do
+        if type(itemID) ~= "number" or type(info) ~= "table" then db.items[itemID] = nil end
+    end
+    ns.db = db
+end
+
+-- The character playing, made the current one in the saved data.
+local function InitCharacter()
+    local name = UnitName("player")
+    local realm = (GetRealmName and GetRealmName()) or ""
+    local key = name .. "-" .. realm
+    local char = ns.db.chars[key] or { bags = {}, bank = {} }
+    char.name, char.realm = name, realm
+    local _, class = UnitClass("player")
+    if type(class) == "string" then char.class = class end
+    ns.db.chars[key] = char
+    ns.char, ns.charKey = char, key
+end
+
+--------------------------------------------------------------------------------
+-- What the window lists
+--------------------------------------------------------------------------------
+
+-- Keys of every character known, the one playing first, then by name.
+function ns.Characters()
+    local keys = {}
+    for key in pairs(ns.db.chars) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b)
+        if a == ns.charKey then return true end
+        if b == ns.charKey then return false end
+        return ns.db.chars[a].name < ns.db.chars[b].name
+    end)
+    return keys
+end
+
+-- Name, icon and quality of an item: the game's own when it has them,
+-- otherwise as the bags last showed them.
+local GetItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+function ns.ItemDisplay(itemID)
+    local saved = ns.db.items[itemID] or {}
+    local name, quality, icon
+    if GetItemInfo then
+        local n, _, q, _, _, _, _, _, _, i = GetItemInfo(itemID)
+        if type(n) == "string" and n ~= "" then name, quality, icon = n, q, i end
+    end
+    return name or saved.name or ("#" .. itemID), icon or saved.icon, quality or saved.quality or 1
+end
+
+local function Matches(itemID, search)
+    if not search then return true end
+    local name = ns.ItemDisplay(itemID)
+    return name:lower():find(search, 1, true) ~= nil
+end
+
+-- The items of these characters in these places ("bank", "bags" or "all"),
+-- each once with its total and how many each character has where:
+--   { itemID, count, name, icon, quality, by = { [key] = { bags, bank } } }
+-- best quality first, then by name. `search` is lowercase text, or nil.
+function ns.Items(keys, where, search)
+    local found = {}
+    local function Add(key, place, counts)
+        for itemID, count in pairs(counts) do
+            if count > 0 and Matches(itemID, search) then
+                local entry = found[itemID]
+                if not entry then
+                    entry = { itemID = itemID, count = 0, by = {} }
+                    found[itemID] = entry
+                end
+                entry.count = entry.count + count
+                local by = entry.by[key] or { bags = 0, bank = 0 }
+                by[place] = by[place] + count
+                entry.by[key] = by
+            end
+        end
+    end
+    for _, key in ipairs(keys) do
+        local char = ns.db.chars[key]
+        if char then
+            if where ~= "bank" then Add(key, "bags", char.bags) end
+            if where ~= "bags" then Add(key, "bank", char.bank) end
+        end
+    end
+    local list = {}
+    for _, entry in pairs(found) do
+        entry.name, entry.icon, entry.quality = ns.ItemDisplay(entry.itemID)
+        list[#list + 1] = entry
+    end
+    table.sort(list, function(a, b)
+        if a.quality ~= b.quality then return a.quality > b.quality end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.itemID < b.itemID
+    end)
+    return list
+end
+
+-- "3 h", "2 d": how long ago a time() was.
+function ns.Ago(at)
+    local seconds = math.max(0, time() - at)
+    if seconds < 60 then return L.MOMENTS end
+    if seconds < 3600 then return L.MINUTES:format(math.floor(seconds / 60)) end
+    if seconds < 86400 then return L.HOURS:format(math.floor(seconds / 3600)) end
+    return L.DAYS:format(math.floor(seconds / 86400))
+end
+
+-- The window and anything else showing the data redraw.
+function ns.Changed()
+    if ns.Refresh then ns.Try(ns.Refresh) end
+end
+
+--------------------------------------------------------------------------------
+-- Events and command
+--------------------------------------------------------------------------------
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:SetScript("OnEvent", function(self, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON then return end
+        self:UnregisterEvent("ADDON_LOADED")
+        InitDB()
+        self:RegisterEvent("PLAYER_LOGIN")
+    elseif event == "PLAYER_LOGIN" then
+        InitCharacter()
+        ns.StartScanner()
+        ns.Try(ns.SetupMinimap)
+    end
+end)
+
+SLASH_EASYBANK1 = "/easybank"
+SLASH_EASYBANK2 = "/eb"
+SlashCmdList.EASYBANK = function(msg)
+    if not ns.char then return end
+    local cmd = (msg or ""):lower():match("^%s*(%S*)")
+    if cmd == "" then
+        ns.Try(ns.ToggleWindow)
+    elseif cmd == "minimap" then
+        ns.Try(ns.SetMinimapShown, ns.db.minimap.hide)
+    else
+        for _, line in ipairs(L.HELP) do Print(line) end
+    end
+end

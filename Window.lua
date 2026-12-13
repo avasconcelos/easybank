@@ -1,0 +1,408 @@
+local _, ns = ...
+local L = ns.L
+
+--------------------------------------------------------------------------------
+-- The window: the game's own (title bar, round portrait, inset, a grey strip
+-- at the bottom), as in EasyRecipe and Zul's addons. Tabs on top choose the
+-- bank, the bags or both; a button picks the character, or all of them.
+--------------------------------------------------------------------------------
+
+local PORTRAIT = [[Interface\Icons\INV_Misc_Bag_10]]
+local WIDTH, HEIGHT = 432, 500
+local SLOT, GAP = 36, 3
+local COLUMNS = 10
+-- The inset ends this high: the grey strip under it holds the bank's status.
+local INSET_TOP, INSET_BOTTOM, STRIP_Y = -60, 34, 18
+local SEARCH_X, SEARCH_Y = 66, -32
+local TABS_LEFT, TABS_RAISE = 62, 0
+local TABS = {
+    { "bank", "TAB_BANK" },
+    { "bags", "TAB_BAGS" },
+    { "all", "TAB_ALL" },
+}
+
+local window, content, empty, status, charButton
+local slots = {}
+local search
+
+-- What is shown, kept across sessions: the tab and the character ("all" for
+-- every character).
+local function View()
+    local db = ns.db
+    if type(db.view) ~= "table" then db.view = {} end
+    local view = db.view
+    if view.tab ~= "bank" and view.tab ~= "bags" and view.tab ~= "all" then view.tab = "bank" end
+    if view.char ~= "all" and not db.chars[view.char or ""] then view.char = ns.charKey end
+    return view
+end
+
+-- A part a template gives a frame (Inset, CloseButton, Text...), or nil when
+-- this client's template has none.
+local function Part(frame, key)
+    local part = frame and frame[key]
+    if type(part) == "table" or type(part) == "userdata" then return part end
+end
+
+local function ClassColored(char)
+    local color = RAID_CLASS_COLORS and char.class and RAID_CLASS_COLORS[char.class]
+    if color and color.colorStr then return "|c" .. color.colorStr .. char.name .. "|r" end
+    return char.name
+end
+
+--------------------------------------------------------------------------------
+-- Tabs on top of the window, opening upwards
+--------------------------------------------------------------------------------
+
+-- TOPLEFT <-> BOTTOMLEFT, TOP <-> BOTTOM, and so on.
+local function MirrorPoint(point)
+    if type(point) ~= "string" then return point end
+    if point:find("^TOP") then return "BOTTOM" .. point:sub(4) end
+    if point:find("^BOTTOM") then return "TOP" .. point:sub(7) end
+    return point
+end
+
+-- Moves a region to the mirror of where it is, top for bottom.
+local function MirrorAnchors(region, owner)
+    local points = {}
+    for i = 1, region:GetNumPoints() do points[i] = { region:GetPoint(i) } end
+    if #points == 0 then return end
+    region:ClearAllPoints()
+    for _, p in ipairs(points) do
+        region:SetPoint(MirrorPoint(p[1]), p[2] or owner, MirrorPoint(p[3]), p[4] or 0, -(p[5] or 0))
+    end
+end
+
+-- Turns a bottom tab upside down: each texture's picture and its place in the
+-- tab swap top for bottom, so the tab keeps its height and opens upwards.
+local function FlipTab(button)
+    for _, region in ipairs({ button:GetRegions() }) do
+        if region.GetObjectType and region:GetObjectType() == "Texture" then
+            local ulx, uly, llx, lly, urx, ury, lrx, lry = region:GetTexCoord()
+            if ulx then region:SetTexCoord(llx, lly, ulx, uly, lrx, lry, urx, ury) end
+            MirrorAnchors(region, button)
+        end
+    end
+    button.flipped = true
+end
+
+-- The game puts a tab's text lower or higher as it is chosen or not, for a
+-- bottom tab: a turned tab needs it the other way round.
+local function FlipTabText(button)
+    local text = button.flipped and (Part(button, "Text") or button:GetFontString())
+    if not (text and text:GetNumPoints() > 0) then return end
+    local point, relativeTo, relativePoint, x, y = text:GetPoint(1)
+    -- Already turned since the game last placed it.
+    if button.textY ~= nil and y == button.textY then return end
+    button.textY = -(y or 0)
+    text:ClearAllPoints()
+    text:SetPoint(MirrorPoint(point), relativeTo or button, MirrorPoint(relativePoint), x or 0, button.textY)
+end
+
+-- A tab that opens upwards: the game's top tab where the client has one,
+-- otherwise its bottom tab turned over, otherwise a plain button.
+local function TopTab(frame, name, id)
+    -- A missing template only warns and makes a bare button: it has no text.
+    local function Make(template)
+        local ok, button = pcall(CreateFrame, "Button", name, frame, template)
+        if ok and button and (Part(button, "Text") or button:GetFontString()) then return button end
+        if ok and button then button:Hide() end
+    end
+    local button = Make("PanelTopTabButtonTemplate")
+    if not button then
+        button = Make("PanelTabButtonTemplate")
+        if button then
+            FlipTab(button)
+        else
+            button = CreateFrame("Button", name, frame, "UIPanelButtonTemplate")
+            button:SetSize(100, 22)
+        end
+    end
+    button:SetID(id)
+    return button
+end
+
+--------------------------------------------------------------------------------
+-- Item slots
+--------------------------------------------------------------------------------
+
+local function ShowTooltip(button)
+    local entry = button.entry
+    if not entry then return end
+    GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+    if not (GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, entry.itemID)) then
+        GameTooltip:SetText(entry.name)
+    end
+    -- Who has it, and where.
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(L.TOOLTIP_HEADER, 0.2, 1, 0.6)
+    for _, key in ipairs(ns.Characters()) do
+        local by = entry.by[key]
+        if by then
+            local where = {}
+            if by.bags > 0 then where[#where + 1] = by.bags .. " " .. L.IN_BAGS end
+            if by.bank > 0 then where[#where + 1] = by.bank .. " " .. L.IN_BANK end
+            GameTooltip:AddDoubleLine(ClassColored(ns.db.chars[key]), table.concat(where, ", "), 1, 1, 1, 1, 1, 1)
+        end
+    end
+    GameTooltip:Show()
+end
+
+local function Slot(i)
+    local button = slots[i]
+    if button then return button end
+    button = CreateFrame("Button", nil, content)
+    button:SetSize(SLOT, SLOT)
+    local row, column = math.floor((i - 1) / COLUMNS), (i - 1) % COLUMNS
+    button:SetPoint("TOPLEFT", column * (SLOT + GAP), -row * (SLOT + GAP))
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetAllPoints()
+    -- The quality's color around the icon, as in the bags.
+    button.border = button:CreateTexture(nil, "OVERLAY")
+    button.border:SetAllPoints()
+    button.border:SetTexture([[Interface\Common\WhiteIconFrame]])
+    button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+    button.count:SetPoint("BOTTOMRIGHT", -2, 2)
+    local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints()
+    highlight:SetTexture([[Interface\Buttons\ButtonHilight-Square]])
+    highlight:SetBlendMode("ADD")
+    button:SetScript("OnEnter", ShowTooltip)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    slots[i] = button
+    return button
+end
+
+local function FillSlot(button, entry)
+    button.entry = entry
+    button.icon:SetTexture(entry.icon or [[Interface\Icons\INV_Misc_QuestionMark]])
+    button.count:SetText(entry.count > 1 and entry.count or "")
+    local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[entry.quality]
+    if color and entry.quality >= 2 then
+        button.border:SetVertexColor(color.r, color.g, color.b)
+        button.border:Show()
+    else
+        button.border:Hide()
+    end
+    button:Show()
+end
+
+--------------------------------------------------------------------------------
+-- Drawing
+--------------------------------------------------------------------------------
+
+local function Keys(view)
+    if view.char == "all" then return ns.Characters() end
+    return { view.char }
+end
+
+-- The strip's line: when the bank was last seen.
+local function StatusText(view)
+    if view.tab == "bags" then return "" end
+    if view.char == "all" then
+        for _, key in ipairs(ns.Characters()) do
+            if not ns.db.chars[key].bankAt then return L.BANK_NEVER_ALL end
+        end
+        return ""
+    end
+    local char = ns.db.chars[view.char]
+    if char.bankAt then return L.BANK_SEEN:format(ns.Ago(char.bankAt)) end
+    return L.BANK_NEVER
+end
+
+local function EmptyText(view)
+    if search then return L.NO_MATCH end
+    if view.tab == "bank" and view.char ~= "all" and not ns.db.chars[view.char].bankAt then return L.EMPTY_BANK end
+    return L.EMPTY
+end
+
+function ns.Refresh()
+    if not (window and window:IsShown()) then return end
+    local view = View()
+    local list = ns.Items(Keys(view), view.tab, search)
+    for i, entry in ipairs(list) do FillSlot(Slot(i), entry) end
+    for i = #list + 1, #slots do
+        slots[i]:Hide()
+        slots[i].entry = nil
+    end
+    content:SetHeight(math.max(1, math.ceil(#list / COLUMNS) * (SLOT + GAP)))
+    empty:SetText(#list == 0 and EmptyText(view) or "")
+    status:SetText(StatusText(view))
+
+    for i, info in ipairs(TABS) do
+        local tab = window.tabs[i]
+        if info[1] == view.tab then
+            if not (PanelTemplates_SetTab and pcall(PanelTemplates_SetTab, window, i)) then tab:LockHighlight() end
+        elseif not PanelTemplates_SetTab then
+            tab:UnlockHighlight()
+        end
+    end
+    for _, tab in ipairs(window.tabs) do FlipTabText(tab) end
+
+    local label = view.char == "all" and L.ALL_CHARACTERS or ClassColored(ns.db.chars[view.char])
+    charButton:SetText(label)
+    local text = charButton:GetFontString()
+    charButton:SetWidth(math.max(90, (text and text:GetStringWidth() or 0) + 24))
+end
+
+--------------------------------------------------------------------------------
+-- The character button: a menu of the characters where the client has one,
+-- otherwise each click goes to the next.
+--------------------------------------------------------------------------------
+
+local function Choose(key)
+    View().char = key
+    ns.Refresh()
+end
+
+local function OpenCharacters(owner)
+    local view = View()
+    local keys = ns.Characters()
+    if MenuUtil and MenuUtil.CreateContextMenu then
+        local ok = pcall(MenuUtil.CreateContextMenu, owner, function(_, root)
+            local function Radio(text, key)
+                root:CreateRadio(text, function() return View().char == key end, function() Choose(key) end)
+            end
+            Radio(L.ALL_CHARACTERS, "all")
+            for _, key in ipairs(keys) do Radio(ClassColored(ns.db.chars[key]), key) end
+        end)
+        if ok then return end
+    end
+    local order = { "all" }
+    for _, key in ipairs(keys) do order[#order + 1] = key end
+    for i, key in ipairs(order) do
+        if key == view.char then
+            Choose(order[i % #order + 1])
+            return
+        end
+    end
+    Choose(order[1])
+end
+
+--------------------------------------------------------------------------------
+-- Building
+--------------------------------------------------------------------------------
+
+local function Build()
+    local frame = CreateFrame("Frame", "EasyBankFrame", UIParent, "ButtonFrameTemplate")
+    frame:Hide()
+    frame:SetSize(WIDTH, HEIGHT)
+    frame:SetFrameStrata("HIGH")
+    frame:SetToplevel(true)
+    frame:SetClampedToScreen(true)
+    -- The tabs stay on screen with the window.
+    frame:SetClampRectInsets(0, 0, 32, 0)
+    frame:EnableMouse(true)
+    frame:SetMovable(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, relativePoint, x, y = self:GetPoint(1)
+        ns.db.windowPos = { point, relativePoint, x, y }
+    end)
+    local pos = ns.db.windowPos
+    if type(pos) == "table" and pos[1] then
+        frame:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+    end
+    if UISpecialFrames then table.insert(UISpecialFrames, "EasyBankFrame") end
+
+    if frame.SetTitle then
+        frame:SetTitle(L.TITLE)
+    elseif Part(frame, "TitleText") then
+        frame.TitleText:SetText(L.TITLE)
+    end
+    if frame.SetPortraitToAsset then pcall(frame.SetPortraitToAsset, frame, PORTRAIT) end
+    -- The template's close button uses HideUIPanel, protected in combat: hide directly.
+    local close = Part(frame, "CloseButton") or Part(_G, "EasyBankFrameCloseButton")
+    if close then close:SetScript("OnClick", function() frame:Hide() end) end
+
+    -- The inset is a background: our own children draw over it. It ends above
+    -- the grey strip.
+    local inset = Part(frame, "Inset")
+    if inset then
+        inset:SetFrameLevel(frame:GetFrameLevel())
+        inset:ClearAllPoints()
+        inset:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, INSET_TOP)
+        inset:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, INSET_BOTTOM)
+    end
+
+    -- Tabs: bank, bags, both.
+    frame.tabs = {}
+    frame.Tabs = frame.tabs
+    for i, info in ipairs(TABS) do
+        local tab = TopTab(frame, "EasyBankFrameTab" .. i, i)
+        tab:SetText(L[info[2]])
+        if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, tab, 0) end
+        if i == 1 then
+            tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_LEFT, TABS_RAISE)
+        else
+            tab:SetPoint("BOTTOMLEFT", frame.tabs[i - 1], "BOTTOMRIGHT", 3, 0)
+        end
+        tab:SetScript("OnClick", function()
+            View().tab = info[1]
+            ns.Refresh()
+        end)
+        frame.tabs[i] = tab
+    end
+    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, #TABS) end
+    -- The window's thick top border would cover the tabs' lower part.
+    local border = Part(frame, "NineSlice") or Part(frame, "Border")
+    local level = (border and border:GetFrameLevel() or frame:GetFrameLevel()) + 2
+    for _, tab in ipairs(frame.tabs) do tab:SetFrameLevel(level) end
+
+    -- The character, right of the search.
+    charButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    charButton:SetHeight(22)
+    charButton:SetPoint("TOPRIGHT", -20, SEARCH_Y + 1)
+    charButton:SetScript("OnClick", OpenCharacters)
+
+    -- A plain input box: SearchBoxTemplate is Blizzard UI on some clients.
+    local box = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    box:SetHeight(20)
+    box:SetPoint("TOPLEFT", SEARCH_X, SEARCH_Y)
+    box:SetPoint("RIGHT", charButton, "LEFT", -8, 0)
+    box:SetAutoFocus(false)
+    box:SetTextInsets(8, 8, 0, 0)
+    local hint = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("LEFT", 10, 0)
+    hint:SetText(L.SEARCH)
+    box:HookScript("OnTextChanged", function(self)
+        local text = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
+        search = text ~= "" and text or nil
+        if search then hint:Hide() elseif not self:HasFocus() then hint:Show() end
+        ns.Refresh()
+    end)
+    box:SetScript("OnEditFocusGained", function() hint:Hide() end)
+    box:SetScript("OnEditFocusLost", function(self)
+        if (self:GetText() or "") == "" then hint:Show() end
+    end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+    -- The items, in rows, inside the inset.
+    local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 14, INSET_TOP - 8)
+    scroll:SetPoint("BOTTOMRIGHT", -30, INSET_BOTTOM + 6)
+    content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(COLUMNS * (SLOT + GAP), 1)
+    scroll:SetScrollChild(content)
+
+    empty = frame:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    empty:SetPoint("TOPLEFT", 16, INSET_TOP - 12)
+    empty:SetPoint("RIGHT", -24, 0)
+    empty:SetJustifyH("LEFT")
+
+    -- The grey strip: when the bank was last seen.
+    status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    status:SetPoint("LEFT", frame, "BOTTOMLEFT", 14, STRIP_Y)
+
+    frame:HookScript("OnShow", function() ns.Refresh() end)
+    return frame
+end
+
+function ns.ToggleWindow()
+    -- Kept only once complete, so a failed build is not shown half made.
+    window = window or Build()
+    window:SetShown(not window:IsShown())
+end

@@ -1,0 +1,366 @@
+-- Runs the addon against a stand-in for the WoW API.
+-- From the repository root, with Lua 5.1: lua tests/run.lua
+
+local ADDON = "EasyBank"
+
+local failures, checks = 0, 0
+local function check(condition, label)
+    checks = checks + 1
+    if not condition then
+        failures = failures + 1
+        io.write("FAIL: ", label, "\n")
+    end
+end
+local function equal(actual, expected, label)
+    check(actual == expected, ("%s (expected %s, got %s)"):format(label, tostring(expected), tostring(actual)))
+end
+
+---------------------------------------------------------------------------
+-- The game
+---------------------------------------------------------------------------
+local LINEN, COPPER, SWORD, POTION = 2589, 2770, 2488, 118
+
+local game = {}
+local function ResetGame()
+    game.locale = "enUS"
+    game.player = "Coxinha"
+    game.class = "WARLOCK"
+    game.now = 1000000
+    game.timers = {}
+    game.frames = {}
+    game.printed = {}
+    game.secret = {}
+    -- bag -> slot -> { itemID, stack, quality }
+    game.containers = { [0] = {}, [1] = {}, [-1] = {}, [5] = {} }
+    game.slots = { [0] = 16, [1] = 6, [-1] = 24, [5] = 6 }
+    game.names = { [LINEN] = "Linen Cloth", [COPPER] = "Copper Ore", [SWORD] = "Broadsword", [POTION] = "Minor Healing Potion" }
+    game.cached = {}
+end
+
+local function NewWidget(name)
+    local widget = { name = name, events = {}, scripts = {}, shown = true }
+    function widget:RegisterEvent(event) self.events[event] = true end
+    function widget:UnregisterEvent(event) self.events[event] = nil end
+    function widget:SetScript(script, fn) self.scripts[script] = fn end
+    function widget:HookScript(script, fn)
+        local old = self.scripts[script]
+        self.scripts[script] = function(...)
+            if old then old(...) end
+            fn(...)
+        end
+    end
+    function widget:GetScript(script) return self.scripts[script] end
+    function widget:Show()
+        local was = self.shown
+        self.shown = true
+        if not was and self.scripts.OnShow then self.scripts.OnShow(self) end
+    end
+    function widget:Hide() self.shown = false end
+    function widget:SetShown(shown) if shown then self:Show() else self:Hide() end end
+    function widget:IsShown() return self.shown end
+    function widget:SetText(text) self.text = text end
+    function widget:GetText() return self.text end
+    function widget:SetTexture(texture) self.texture = texture end
+    function widget:GetFrameLevel() return 1 end
+    function widget:GetNumPoints() return 0 end
+    function widget:GetRegions() end
+    function widget:GetStringWidth() return 50 end
+    function widget:GetFontString() return nil end
+    function widget:HasFocus() return false end
+    function widget:CreateFontString() return NewWidget() end
+    function widget:CreateTexture() return NewWidget() end
+    return setmetatable(widget, { __index = function() return function() end end })
+end
+
+local function InstallGame()
+    print = function(...)
+        local parts = {}
+        for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+        game.printed[#game.printed + 1] = table.concat(parts, " ")
+    end
+    GetLocale = function() return game.locale end
+    issecretvalue = function(v) return game.secret[v] == true end
+    time = function() return game.now end
+    SlashCmdList = {}
+    UnitName = function() return game.player end
+    UnitClass = function() return "Warlock", game.class end
+    GetRealmName = function() return "Forever" end
+    RAID_CLASS_COLORS = { WARLOCK = { colorStr = "ff8788ee" }, MAGE = { colorStr = "ff3fc7eb" } }
+    ITEM_QUALITY_COLORS = { [2] = { r = 0, g = 1, b = 0 } }
+    C_Timer = { After = function(_, fn) game.timers[#game.timers + 1] = fn end }
+    Enum = { BagIndex = { Backpack = 0, Bag_1 = 1, Bank = -1, BankBag_1 = 5 } }
+    NUM_BAG_SLOTS = 1
+    C_Container = {
+        GetContainerNumSlots = function(bag) return game.slots[bag] or 0 end,
+        GetContainerItemInfo = function(bag, slot)
+            local s = game.containers[bag] and game.containers[bag][slot]
+            if not s then return nil end
+            return {
+                itemID = s[1], stackCount = s[2], quality = s[3] or 1, iconFileID = 1000 + s[1],
+                hyperlink = ("|cffffffff|Hitem:%d|h[%s]|h|r"):format(s[1], game.names[s[1]]),
+            }
+        end,
+    }
+    -- The game's item cache: only what was cached answers.
+    C_Item = {
+        GetItemInfo = function(itemID)
+            if game.cached[itemID] then
+                return game.names[itemID], "link", 1, 1, 1, "T", "S", 20, "", 2000 + itemID
+            end
+        end,
+    }
+    GameTooltip = NewWidget("GameTooltip")
+    GameTooltip.lines = {}
+    function GameTooltip:AddLine(text) self.lines[#self.lines + 1] = text end
+    function GameTooltip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " = " .. right end
+    function GameTooltip:SetOwner() self.lines = {} end
+    function GameTooltip:SetItemByID() end
+    UIParent = NewWidget("UIParent")
+    UISpecialFrames = {}
+    CreateFrame = function(_, name)
+        local frame = NewWidget(name)
+        game.frames[#game.frames + 1] = frame
+        return frame
+    end
+    PanelTemplates_SetTab = function(frame, i) frame.selectedTab = i end
+    PanelTemplates_SetNumTabs = function() end
+    LibStub = nil
+end
+
+local function LoadAddon()
+    local ns = {}
+    local toc = assert(io.open(ADDON .. ".toc", "r"), "TOC not found; run from the repository root")
+    for line in toc:lines() do
+        line = line:gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 5) ~= "Libs\\" then
+            local chunk = assert(loadfile((line:gsub("\\", "/"))))
+            chunk(ADDON, ns)
+        end
+    end
+    toc:close()
+    return ns
+end
+
+local function Fire(event, ...)
+    for _, frame in ipairs(game.frames) do
+        if frame.events[event] and frame.scripts.OnEvent then frame.scripts.OnEvent(frame, event, ...) end
+    end
+end
+
+local function RunTimers()
+    for _ = 1, 5 do
+        local timers = game.timers
+        game.timers = {}
+        for _, fn in ipairs(timers) do fn() end
+        if #game.timers == 0 then return end
+    end
+end
+
+local function Put(bag, slot, itemID, stack, quality)
+    game.containers[bag][slot] = { itemID, stack, quality }
+end
+
+-- Loads the addon and logs in, with saved data from an earlier session.
+local function Start(saved)
+    ResetGame()
+    InstallGame()
+    EasyBankDB = saved
+    local ns = LoadAddon()
+    Fire("ADDON_LOADED", ADDON)
+    Fire("PLAYER_LOGIN")
+    return ns
+end
+
+local function Changed(event)
+    Fire(event or "BAG_UPDATE_DELAYED")
+    RunTimers()
+end
+
+local function Names(list)
+    local names = {}
+    for i, entry in ipairs(list) do names[i] = entry.name .. " x" .. entry.count end
+    return table.concat(names, ", ")
+end
+
+---------------------------------------------------------------------------
+-- Bags
+---------------------------------------------------------------------------
+do
+    ResetGame()
+    InstallGame()
+    EasyBankDB = nil
+    local ns = LoadAddon()
+    Put(0, 1, LINEN, 10)
+    Put(1, 3, LINEN, 5)
+    Put(0, 2, SWORD, 1, 2)
+    Fire("ADDON_LOADED", ADDON)
+    Fire("PLAYER_LOGIN")
+    local char = EasyBankDB.chars["Coxinha-Forever"]
+    check(char ~= nil, "the character is saved by name and realm")
+    equal(char.bags[LINEN], 15, "bags are read at login, adding up stacks across bags")
+    equal(char.bags[SWORD], 1, "single items are counted")
+    equal(char.class, "WARLOCK", "the class is saved for its color")
+    equal(char.bagsAt, game.now, "when the bags were read")
+    equal(EasyBankDB.items[LINEN].name, "Linen Cloth", "the item's name is kept from its link")
+    equal(EasyBankDB.items[SWORD].quality, 2, "its quality too")
+
+    Put(0, 1, nil, nil)
+    game.containers[0][1] = nil
+    Put(0, 5, COPPER, 3)
+    Changed()
+    equal(char.bags[LINEN], 5, "bags are read again when they change")
+    equal(char.bags[COPPER], 3, "new items show up")
+
+    game.secret[POTION] = true
+    Put(0, 6, POTION, 2)
+    Changed()
+    equal(char.bags[POTION], nil, "secret values are left alone")
+end
+
+---------------------------------------------------------------------------
+-- Bank
+---------------------------------------------------------------------------
+do
+    local ns = Start(nil)
+    local char = ns.char
+    Put(-1, 1, LINEN, 20)
+    Put(5, 2, COPPER, 7)
+    Changed()
+    equal(next(char.bank), nil, "the bank is not read while it is closed")
+    equal(char.bankAt, nil, "nor said to be seen")
+
+    Changed("BANKFRAME_OPENED")
+    equal(char.bank[LINEN], 20, "the bank's main slots are read when it opens")
+    equal(char.bank[COPPER], 7, "and its bags")
+    equal(char.bags[LINEN], nil, "bank items are not taken for bags")
+    equal(char.bankAt, game.now, "when the bank was seen")
+
+    game.containers[-1][1] = nil
+    Changed("PLAYERBANKSLOTS_CHANGED")
+    equal(char.bank[LINEN], nil, "taking from the bank is seen while it is open")
+
+    Fire("BANKFRAME_CLOSED")
+    game.containers[5][2] = nil
+    Changed("PLAYERBANKSLOTS_CHANGED")
+    equal(char.bank[COPPER], 7, "after closing, the bank is kept as last seen")
+end
+
+---------------------------------------------------------------------------
+-- Several characters
+---------------------------------------------------------------------------
+local function Saved()
+    return {
+        chars = {
+            ["Pastel-Forever"] = { name = "Pastel", realm = "Forever", class = "MAGE",
+                bags = { [LINEN] = 4 }, bank = { [LINEN] = 30, [POTION] = 5 }, bankAt = 900000 },
+            ["Broken"] = "not a table",
+        },
+        items = { [POTION] = { name = "Minor Healing Potion", icon = 7, quality = 1 }, bad = 1 },
+    }
+end
+
+do
+    local ns = Start(Saved())
+    Put(0, 1, LINEN, 10)
+    Put(0, 2, SWORD, 1, 2)
+    Changed()
+    check(EasyBankDB.chars.Broken == nil, "broken saved characters are dropped")
+    check(EasyBankDB.items.bad == nil, "broken saved items are dropped")
+
+    local keys = ns.Characters()
+    equal(keys[1], "Coxinha-Forever", "the character playing comes first")
+    equal(keys[2], "Pastel-Forever", "then the others")
+
+    local all = ns.Items(keys, "all")
+    equal(Names(all), "Broadsword x1, Linen Cloth x44, Minor Healing Potion x5",
+        "everything of everyone, best quality first, then by name")
+    local linen = all[2]
+    equal(linen.by["Coxinha-Forever"].bags, 10, "who has it where: this character's bags")
+    equal(linen.by["Pastel-Forever"].bank, 30, "another's bank")
+    equal(linen.by["Pastel-Forever"].bags, 4, "another's bags")
+
+    equal(Names(ns.Items(keys, "bank")), "Linen Cloth x30, Minor Healing Potion x5", "only banks")
+    equal(Names(ns.Items({ "Coxinha-Forever" }, "bags")), "Broadsword x1, Linen Cloth x10", "one character's bags")
+    equal(Names(ns.Items(keys, "all", "potion")), "Minor Healing Potion x5", "search by name, lowercase")
+    equal(Names(ns.Items(keys, "all", "nothing like it")), "", "a search with no match")
+
+    local _, icon = ns.ItemDisplay(POTION)
+    equal(icon, 7, "an item the game hasn't cached shows as the bags last showed it")
+    game.cached[POTION] = true
+    _, icon = ns.ItemDisplay(POTION)
+    equal(icon, 2000 + POTION, "the game's own once cached")
+    equal(ns.ItemDisplay(99999), "#99999", "an item known nowhere still has a name")
+
+    game.now = 900000 + 3 * 3600 + 10
+    equal(ns.Ago(900000), "3 h", "how long ago, in hours")
+    equal(ns.Ago(game.now - 30), "moments", "or moments")
+    equal(ns.Ago(game.now - 2 * 86400), "2 d", "or days")
+end
+
+---------------------------------------------------------------------------
+-- The window
+---------------------------------------------------------------------------
+-- The frame last made with this global name: a tab tries templates in turn.
+local function Frame(name)
+    local found
+    for _, frame in ipairs(game.frames) do
+        if frame.name == name then found = frame end
+    end
+    return found
+end
+
+local function ShownSlots()
+    local shown = {}
+    for _, frame in ipairs(game.frames) do
+        local entry = rawget(frame, "entry")
+        if entry and frame.shown then shown[#shown + 1] = entry.name .. " x" .. entry.count end
+    end
+    table.sort(shown)
+    return table.concat(shown, ", ")
+end
+
+do
+    local ns = Start(Saved())
+    Put(0, 1, LINEN, 10)
+    Changed()
+
+    SlashCmdList.EASYBANK("")
+    local window = Frame("EasyBankFrame")
+    check(window and window:IsShown(), "/eb opens the window")
+    equal(window.selectedTab, 1, "on the bank tab")
+    equal(ShownSlots(), "", "this character's bank, never opened, is empty")
+    equal(EasyBankDB.view.char, "Coxinha-Forever", "showing the character playing")
+
+    Frame("EasyBankFrameTab2").scripts.OnClick()
+    equal(window.selectedTab, 2, "the bags tab")
+    equal(ShownSlots(), "Linen Cloth x10", "shows the bags")
+
+    Frame("EasyBankFrameTab3").scripts.OnClick()
+    EasyBankDB.view.char = "all"
+    ns.Refresh()
+    equal(ShownSlots(), "Linen Cloth x44, Minor Healing Potion x5", "everything of every character")
+
+    -- The tooltip says who has it, and where.
+    local slot
+    for _, frame in ipairs(game.frames) do
+        local entry = rawget(frame, "entry")
+        if entry and entry.name == "Linen Cloth" then slot = frame end
+    end
+    slot.scripts.OnEnter(slot)
+    local lines = table.concat(GameTooltip.lines, "\n")
+    check(lines:find("|cff8788eeCoxinha|r = 10 bags", 1, true), "the tooltip has this character's bags, in class color")
+    check(lines:find("|cff3fc7ebPastel|r = 4 bags, 30 bank", 1, true), "and the other's bags and bank")
+
+    SlashCmdList.EASYBANK("")
+    check(not window:IsShown(), "/eb closes it again")
+    SlashCmdList.EASYBANK("")
+    equal(window.selectedTab, 3, "the tab chosen is kept")
+
+    SlashCmdList.EASYBANK("minimap")
+    equal(EasyBankDB.minimap.hide, true, "/eb minimap hides the minimap button")
+    SlashCmdList.EASYBANK("minimap")
+    equal(EasyBankDB.minimap.hide, false, "and shows it again")
+end
+
+io.write(("%d checks, %d failed\n"):format(checks, failures))
+if failures > 0 then os.exit(1) end
