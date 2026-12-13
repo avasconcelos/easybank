@@ -2,7 +2,7 @@ local _, ns = ...
 local L = ns.L
 
 local NAME = "EasyBank"
-local ICON = [[Interface\Icons\INV_Misc_Bag_10]]
+local ICON = [[Interface\AddOns\EasyBank\Media\Minimap]]
 
 local function Library(name)
     return LibStub and LibStub(name, true)

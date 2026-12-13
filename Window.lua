@@ -7,7 +7,7 @@ local L = ns.L
 -- bank, the bags or both; a button picks the character, or all of them.
 --------------------------------------------------------------------------------
 
-local PORTRAIT = [[Interface\Icons\INV_Misc_Bag_10]]
+local PORTRAIT = [[Interface\AddOns\EasyBank\Media\Portrait]]
 local WIDTH, HEIGHT = 432, 500
 local SLOT, GAP = 36, 3
 local COLUMNS = 10

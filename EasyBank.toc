@@ -5,7 +5,7 @@
 ## Version: @project-version@
 ## Category: Inventory
 ## Category-ptBR: Inventário
-## IconTexture: Interface\Icons\INV_Misc_Bag_10
+## IconTexture: Interface\AddOns\EasyBank\Media\Icon
 ## SavedVariables: EasyBankDB
 
 Libs\LibStub\LibStub.lua
