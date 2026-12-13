@@ -5,6 +5,33 @@ local function Print(msg)
     print("|cff33ff99EasyBank|r: " .. msg)
 end
 ns.Print = Print
+--------------------------------------------------------------------------------
+-- The key binding (Bindings.xml): in the game's Key Bindings, under AddOns.
+-- Ctrl+B is set for it once, on the first login with it, when the key is free;
+-- changed or cleared there afterwards, it stays so.
+--------------------------------------------------------------------------------
+
+BINDING_HEADER_EASYBANK = "EasyBank"
+BINDING_NAME_EASYBANK_TOGGLE = L.BINDING_TOGGLE
+function EasyBank_Toggle() ns.Try(ns.ToggleWindow) end
+
+local DEFAULT_KEY = "CTRL-B"
+
+function ns.SetDefaultBinding()
+    if ns.db.keySet or not (SetBinding and GetBindingAction and GetBindingKey) then return end
+    -- Bindings can't change in combat: the next login tries again.
+    if InCombatLockdown and InCombatLockdown() then return end
+    ns.db.keySet = true
+    if GetBindingKey("EASYBANK_TOGGLE") then return end
+    local taken = GetBindingAction(DEFAULT_KEY)
+    if taken and taken ~= "" then
+        Print(L.KEY_TAKEN:format("Ctrl+B", _G["BINDING_NAME_" .. taken] or taken))
+        return
+    end
+    if SetBinding(DEFAULT_KEY, "EASYBANK_TOGGLE") and SaveBindings and GetCurrentBindingSet then
+        SaveBindings(GetCurrentBindingSet())
+    end
+end
 
 -- The window, minimap button and tooltip are extras: one of them failing must
 -- not take the others down with it.
@@ -58,16 +85,50 @@ local function InitDB()
 end
 
 -- The character playing, made the current one in the saved data.
+-- Each character is kept under the game's own id for it: on this client
+-- the realm's name comes back empty, so two characters of the same name
+-- would otherwise share one entry, each login writing over the other's.
+local function RealmName()
+    local realm = GetRealmName and GetRealmName()
+    return type(realm) == "string" and realm or ""
+end
+
+-- The character's whole name, as the game gives it: "Coxinha Podre".
+local function FullName(name)
+    local rest
+    if UnitFullName then rest = select(2, UnitFullName("player")) end
+    if type(rest) == "string" and rest ~= "" and rest ~= RealmName() then return name .. " " .. rest end
+    return name
+end
+
 local function InitCharacter()
     local name = UnitName("player")
-    local realm = (GetRealmName and GetRealmName()) or ""
-    local key = name .. "-" .. realm
-    local char = ns.db.chars[key] or { bags = {}, bank = {}, bagList = {}, bankList = {} }
-    char.name, char.realm = name, realm
+    local realm = RealmName()
     local _, class = UnitClass("player")
+    local guid = UnitGUID and UnitGUID("player")
+    local key = (type(guid) == "string" and guid ~= "") and guid or (name .. "-" .. realm)
+    local char = ns.db.chars[key]
+    if key ~= name .. "-" .. realm then
+        -- Kept by name before. Taken over when surely this character's: the
+        -- same name, realm and class. Kept without a realm, it may be any
+        -- character of that name, a mix of them: it goes, and fills again
+        -- as each of them plays and opens the bank.
+        for oldKey, old in pairs(ns.db.chars) do
+            if oldKey ~= key and not oldKey:find("^Player%-") and old.name == name then
+                if not char and realm ~= "" and old.realm == realm and old.class == class then char = old end
+                ns.db.chars[oldKey] = nil
+                if type(ns.db.view) == "table" and ns.db.view.char == oldKey then ns.db.view.char = key end
+            end
+        end
+    end
+    char = char or { bags = {}, bank = {}, bagList = {}, bankList = {} }
+    char.name, char.realm, char.fullName = name, realm, FullName(name)
     if type(class) == "string" then char.class = class end
     ns.db.chars[key] = char
     ns.char, ns.charKey = char, key
+    -- Each login opens on the character playing: the one picked in the
+    -- window lasts until then.
+    if type(ns.db.view) == "table" then ns.db.view.char = key end
 end
 
 --------------------------------------------------------------------------------
@@ -81,7 +142,8 @@ function ns.Characters()
     table.sort(keys, function(a, b)
         if a == ns.charKey then return true end
         if b == ns.charKey then return false end
-        return ns.db.chars[a].name < ns.db.chars[b].name
+        local ca, cb = ns.db.chars[a], ns.db.chars[b]
+        return (ca.fullName or ca.name) < (cb.fullName or cb.name)
     end)
     return keys
 end
@@ -208,6 +270,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         InitCharacter()
         ns.StartScanner()
         ns.Try(ns.SetupMinimap)
+        ns.Try(ns.SetDefaultBinding)
     end
 end)
 

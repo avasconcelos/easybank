@@ -165,9 +165,10 @@ local function Put(bag, slot, itemID, stack, quality)
 end
 
 -- Loads the addon and logs in, with saved data from an earlier session.
-local function Start(saved)
+local function Start(saved, player)
     ResetGame()
     InstallGame()
+    game.player = player or game.player
     EasyBankDB = saved
     local ns = LoadAddon()
     Fire("ADDON_LOADED", ADDON)
@@ -390,8 +391,39 @@ do
     ns.char.bankAt, ns.char.bankSlots = nil, nil
 
     Frame("EasyBankFrameTab3").scripts.OnClick()
-    EasyBankDB.view.char = "all"
-    ns.Refresh()
+
+    -- The character button opens a list: All characters, then each one.
+    local charButton
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "text") == "|cff8788eeCoxinha|r" and frame.scripts.OnClick then charButton = frame end
+    end
+    check(charButton ~= nil, "the character button names the character shown, in class color")
+    charButton.scripts.OnClick(charButton)
+    local menu = Frame("EasyBankCharacterMenu")
+    check(menu and menu:IsShown(), "and opens the list of characters")
+    local rows = {}
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "key") and frame.shown and rawget(frame, "label") then rows[#rows + 1] = frame end
+    end
+    equal(#rows, 3, "all characters, then each one")
+    equal(rows[1].label.text, "All characters", "first, all of them")
+    equal(rows[2].label.text, "|cff8788eeCoxinha|r", "then the one playing")
+    equal(rows[3].label.text, "|cff3fc7ebPastel|r", "then the others")
+    check(rows[2].check.shown and not rows[3].check.shown, "the one shown is ticked")
+
+    rows[3].scripts.OnClick(rows[3])
+    check(not menu:IsShown(), "picking one closes the list")
+    equal(EasyBankDB.view.char, "Pastel-Forever", "and shows that character")
+    equal(ShownSlots(), "Linen Cloth x34, Minor Healing Potion x5", "with its bags and bank (saved before slots were kept: added up)")
+
+    charButton = nil
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "text") == "|cff3fc7ebPastel|r" and frame.scripts.OnClick then charButton = frame end
+    end
+    check(charButton ~= nil, "the button now names that character")
+    charButton.scripts.OnClick(charButton)
+    rows[1].scripts.OnClick(rows[1])
+    equal(EasyBankDB.view.char, "all", "All characters")
     equal(ShownSlots(), "Linen Cloth x44, Minor Healing Potion x5", "everything of every character")
 
     -- The tooltip says who has it, and where.
@@ -410,10 +442,152 @@ do
     SlashCmdList.EASYBANK("")
     equal(window.selectedTab, 3, "the tab chosen is kept")
 
+    -- Another character logs in: the window opens on them, not on the one
+    -- picked before.
+    EasyBankDB.view.char = "Pastel-Forever"
+    local saved = EasyBankDB
+    ns = Start(saved, "Pastel")
+    equal(EasyBankDB.view.char, "Pastel-Forever", "the character logging in is shown")
+    saved.view.char = "all"
+    ns = Start(saved, "Coxinha")
+    equal(EasyBankDB.view.char, "Coxinha-Forever", "each login opens on the character playing")
+    equal(EasyBankDB.view.tab, "all", "the tab chosen stays")
+
     SlashCmdList.EASYBANK("minimap")
     equal(EasyBankDB.minimap.hide, true, "/eb minimap hides the minimap button")
     SlashCmdList.EASYBANK("minimap")
     equal(EasyBankDB.minimap.hide, false, "and shows it again")
+end
+
+---------------------------------------------------------------------------
+-- The key binding
+---------------------------------------------------------------------------
+do
+    local bindings, saved
+    local function Install(start)
+        bindings, saved = start, 0
+        GetBindingAction = function(key) return bindings[key] or "" end
+        GetBindingKey = function(action)
+            for key, a in pairs(bindings) do
+                if a == action then return key end
+            end
+        end
+        SetBinding = function(key, action)
+            bindings[key] = action
+            return true
+        end
+        SaveBindings = function(set) saved = set end
+        GetCurrentBindingSet = function() return 2 end
+        InCombatLockdown = function() return game.combat end
+    end
+    local function Said(text)
+        for _, line in ipairs(game.printed) do
+            if line:find(text, 1, true) then return true end
+        end
+        return false
+    end
+
+    Install({})
+    Start(nil)
+    equal(bindings["CTRL-B"], "EASYBANK_TOGGLE", "Ctrl+B is set for it on the first login")
+    equal(saved, 2, "and saved with the character's bindings")
+    equal(BINDING_NAME_EASYBANK_TOGGLE, "Open or close EasyBank", "the Key Bindings list names it")
+    EasyBank_Toggle()
+    local window
+    for _, frame in ipairs(game.frames) do
+        if frame.name == "EasyBankFrame" then window = frame end
+    end
+    check(window and window:IsShown(), "and it opens the window")
+
+    Install({})
+    Start({ keySet = true })
+    equal(bindings["CTRL-B"], nil, "once set, a key cleared in Key Bindings stays cleared")
+
+    Install({ ["CTRL-B"] = "SOMETHING_ELSE" })
+    Start(nil)
+    equal(bindings["CTRL-B"], "SOMETHING_ELSE", "a key already taken is left alone")
+    check(Said("Ctrl+B is already taken (SOMETHING_ELSE)"), "and it says so")
+
+    Install({ ["SHIFT-X"] = "EASYBANK_TOGGLE" })
+    Start(nil)
+    equal(bindings["CTRL-B"], nil, "a key already chosen for it is kept")
+
+    Install({})
+    ResetGame()
+    InstallGame()
+    game.combat = true
+    EasyBankDB = nil
+    LoadAddon()
+    Fire("ADDON_LOADED", ADDON)
+    Fire("PLAYER_LOGIN")
+    equal(bindings["CTRL-B"], nil, "nothing changes in combat")
+    check(not EasyBankDB.keySet, "and the next login tries again")
+    GetBindingAction, GetBindingKey, SetBinding, SaveBindings, GetCurrentBindingSet, InCombatLockdown = nil, nil, nil, nil, nil, nil
+end
+
+---------------------------------------------------------------------------
+-- Two characters of the same name, the realm unknown (as on WoW: Forever)
+---------------------------------------------------------------------------
+do
+    local function Login(saved, class, guid)
+        ResetGame()
+        InstallGame()
+        game.class = class
+        GetRealmName = function() return "" end
+        UnitGUID = function() return guid end
+        EasyBankDB = saved
+        local ns = LoadAddon()
+        Fire("ADDON_LOADED", ADDON)
+        Fire("PLAYER_LOGIN")
+        return ns
+    end
+
+    -- Saved before by name and realm: taken over by that character.
+    local saved = { chars = { ["Coxinha-Forever"] = { name = "Coxinha", realm = "Forever", class = "WARLOCK",
+        bags = {}, bank = { [LINEN] = 3 }, bagList = {}, bankList = {} } } }
+    ResetGame()
+    InstallGame()
+    UnitGUID = function() return "Player-1-AAA" end
+    EasyBankDB = saved
+    LoadAddon()
+    Fire("ADDON_LOADED", ADDON)
+    Fire("PLAYER_LOGIN")
+    check(saved.chars["Player-1-AAA"] and saved.chars["Player-1-AAA"].bank[LINEN] == 3,
+        "a character takes over what was kept under its name and realm")
+    equal(saved.chars["Coxinha-Forever"], nil, "and the old entry goes")
+
+    -- Saved before without a realm: any Coxinha's, maybe a mix. It goes.
+    saved = { chars = { ["Coxinha-"] = { name = "Coxinha", realm = "", class = "WARLOCK",
+        bags = {}, bank = { [LINEN] = 3 }, bagList = {}, bankList = {} } } }
+    UnitFullName = function() return "Coxinha", "Podre" end
+    Login(saved, "WARLOCK", "Player-6924-0526E354")
+    equal(saved.chars["Coxinha-"], nil, "an entry kept without a realm goes")
+    local mine = saved.chars["Player-6924-0526E354"]
+    check(mine and mine.bank[LINEN] == nil, "and isn't taken as this character's")
+    equal(mine.fullName, "Coxinha Podre", "the character's whole name is kept")
+    EasyBank_Toggle()
+    local shown = false
+    for _, frame in ipairs(game.frames) do
+        if rawget(frame, "text") == "|cff8788eeCoxinha Podre|r" then shown = true end
+    end
+    check(shown, "and shown, whole")
+    UnitFullName = nil
+
+    Login(saved, "MAGE", "Player-6800-01907C7F")
+    local keys = {}
+    for key in pairs(saved.chars) do keys[#keys + 1] = key end
+    equal(#keys, 2, "the mage of the same name is kept apart")
+    equal(saved.chars["Player-6924-0526E354"].class, "WARLOCK", "the warlock is untouched")
+    LOCALIZED_CLASS_NAMES_MALE = { WARLOCK = "Warlock", MAGE = "Mage" }
+    EasyBank_Toggle()
+    equal(saved.view.char, "Player-6800-01907C7F", "the window shows the mage")
+    local names = {}
+    for _, frame in ipairs(game.frames) do
+        local text = rawget(frame, "text")
+        if type(text) == "string" then names[text] = true end
+    end
+    check(names["|cff3fc7ebCoxinha|r"], "a name unlike any other is shown as it is")
+    LOCALIZED_CLASS_NAMES_MALE, UnitGUID = nil, nil
 end
 
 io.write(("%d checks, %d failed\n"):format(checks, failures))
