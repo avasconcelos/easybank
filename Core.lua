@@ -46,6 +46,8 @@ local function InitDB()
             db.chars[key] = nil
         else
             char.bags, char.bank = Counts(char.bags), Counts(char.bank)
+            if type(char.bagList) ~= "table" then char.bagList = {} end
+            if type(char.bankList) ~= "table" then char.bankList = {} end
             if type(char.name) ~= "string" then char.name = key:match("^[^-]+") or key end
         end
     end
@@ -60,7 +62,7 @@ local function InitCharacter()
     local name = UnitName("player")
     local realm = (GetRealmName and GetRealmName()) or ""
     local key = name .. "-" .. realm
-    local char = ns.db.chars[key] or { bags = {}, bank = {} }
+    local char = ns.db.chars[key] or { bags = {}, bank = {}, bagList = {}, bankList = {} }
     char.name, char.realm = name, realm
     local _, class = UnitClass("player")
     if type(class) == "string" then char.class = class end
@@ -142,6 +144,38 @@ function ns.Items(keys, where, search)
         return a.itemID < b.itemID
     end)
     return list
+end
+
+-- Who has an item, and where: { [key] = { bags, bank } }.
+function ns.Holders(itemID)
+    local by = {}
+    for key, char in pairs(ns.db.chars) do
+        local bags, bank = char.bags[itemID] or 0, char.bank[itemID] or 0
+        if bags + bank > 0 then by[key] = { bags = bags, bank = bank } end
+    end
+    return by
+end
+
+-- One character's slots in a place ("bags" or "bank"), as the game has them:
+-- an entry like ns.Items' for each stack, false for each empty slot. Nil
+-- when they were never read slot by slot.
+function ns.Slots(key, place)
+    local char = ns.db.chars[key]
+    local list = char and char[place == "bank" and "bankList" or "bagList"]
+    if not (list and #list > 0) then return nil end
+    local cells = {}
+    for i, slot in ipairs(list) do
+        if slot and slot[1] then
+            local name, icon, quality = ns.ItemDisplay(slot[1])
+            cells[i] = { itemID = slot[1], count = slot[2], name = name, icon = icon, quality = quality }
+        elseif slot then
+            -- Something the game keeps secret: taken, but nothing to show.
+            cells[i] = { itemID = 0, count = 0, name = "?", quality = 1 }
+        else
+            cells[i] = false
+        end
+    end
+    return cells
 end
 
 -- "3 h", "2 d": how long ago a time() was.

@@ -317,6 +317,16 @@ local function Frame(name)
     return found
 end
 
+-- How many empty slots the window shows.
+local function EmptySlots()
+    local n = 0
+    for _, frame in ipairs(game.frames) do
+        local icon = rawget(frame, "icon")
+        if frame.shown and type(icon) == "table" and icon.texture == [[Interface\PaperDoll\UI-Backpack-EmptySlot]] then n = n + 1 end
+    end
+    return n
+end
+
 -- The grey strip's line.
 local function Strip()
     for _, frame in ipairs(game.frames) do
@@ -353,6 +363,7 @@ do
     equal(window.selectedTab, 2, "the bags tab")
     equal(ShownSlots(), "Linen Cloth x10", "shows the bags")
     equal(Strip(), "Bags: |cff33dd3321|r free of 22", "with the bags' free slots")
+    equal(EmptySlots(), 21, "and a square for each empty slot")
 
     for slot = 2, 22 do Put(slot <= 16 and 0 or 1, slot <= 16 and slot or slot - 16, COPPER, 1) end
     Changed()
@@ -361,10 +372,21 @@ do
     Changed()
 
     ns.char.bankAt, ns.char.bankSlots = game.now - 7200, { free = 3, total = 30 }
+    ns.char.bankList = { { LINEN, 20 }, false, false }
+    ns.char.bank = { [LINEN] = 20 }
     Frame("EasyBankFrameTab1").scripts.OnClick()
     equal(Strip(), "Bank: |cffff99333|r free of 30  ·  seen 2 h ago", "the bank's, orange when nearly full, and when it was seen")
+    equal(ShownSlots(), "Linen Cloth x20", "the bank slot by slot")
+    equal(EmptySlots(), 2, "with its empty slots")
     Frame("EasyBankFrameTab3").scripts.OnClick()
     equal(Strip(), "Bags: |cff33dd3321|r free of 22  ·  Bank: |cffff99333|r free of 30  ·  seen 2 h ago", "both on the All tab")
+    equal(ShownSlots(), "Linen Cloth x10, Linen Cloth x20", "the bags' stacks and the bank's apart")
+    equal(EmptySlots(), 23, "with both their empty slots")
+    ns.char.bankList = {}
+    ns.Refresh()
+    equal(ShownSlots(), "Linen Cloth x30", "a bank read before slots were kept: items only, stacks added up")
+    equal(EmptySlots(), 0, "and no empty squares")
+    ns.char.bank, ns.char.bankList = {}, {}
     ns.char.bankAt, ns.char.bankSlots = nil, nil
 
     Frame("EasyBankFrameTab3").scripts.OnClick()

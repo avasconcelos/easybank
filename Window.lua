@@ -127,7 +127,7 @@ end
 
 local function ShowTooltip(button)
     local entry = button.entry
-    if not entry then return end
+    if not (entry and entry.itemID ~= 0) then return end
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
     if not (GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, entry.itemID)) then
         GameTooltip:SetText(entry.name)
@@ -135,8 +135,9 @@ local function ShowTooltip(button)
     -- Who has it, and where.
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(L.TOOLTIP_HEADER, 0.2, 1, 0.6)
+    local holders = ns.Holders(entry.itemID)
     for _, key in ipairs(ns.Characters()) do
-        local by = entry.by[key]
+        local by = holders[key]
         if by then
             local where = {}
             if by.bags > 0 then where[#where + 1] = by.bags .. " " .. L.IN_BAGS end
@@ -172,8 +173,18 @@ local function Slot(i)
     return button
 end
 
+local EMPTY_SLOT = [[Interface\PaperDoll\UI-Backpack-EmptySlot]]
+
+-- An item, or an empty slot (no entry), as the bags show them.
 local function FillSlot(button, entry)
-    button.entry = entry
+    button.entry = entry or nil
+    button:Show()
+    if not entry then
+        button.icon:SetTexture(EMPTY_SLOT)
+        button.count:SetText("")
+        button.border:Hide()
+        return
+    end
     button.icon:SetTexture(entry.icon or [[Interface\Icons\INV_Misc_QuestionMark]])
     button.count:SetText(entry.count > 1 and entry.count or "")
     local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[entry.quality]
@@ -183,7 +194,6 @@ local function FillSlot(button, entry)
     else
         button.border:Hide()
     end
-    button:Show()
 end
 
 --------------------------------------------------------------------------------
@@ -232,17 +242,46 @@ local function EmptyText(view)
     return L.EMPTY
 end
 
+-- One character, no search: its slots as the game has them, the empty ones
+-- too; on the All tab the bank starts on a row of its own. Nil when they were
+-- never read slot by slot. Cells: an entry, false (empty) or "gap".
+local function SlotCells(view)
+    if view.char == "all" or search then return nil end
+    local cells
+    for _, place in ipairs({ "bags", "bank" }) do
+        if view.tab == place or view.tab == "all" then
+            local list = ns.Slots(view.char, place)
+            if list then
+                cells = cells or {}
+                while #cells % COLUMNS ~= 0 do cells[#cells + 1] = "gap" end
+                for _, cell in ipairs(list) do cells[#cells + 1] = cell end
+            elseif place == "bags" or ns.db.chars[view.char].bankAt then
+                -- Read before slots were kept: the items, without the slots.
+                return nil
+            end
+        end
+    end
+    return cells
+end
+
 function ns.Refresh()
     if not (window and window:IsShown()) then return end
     local view = View()
-    local list = ns.Items(Keys(view), view.tab, search)
-    for i, entry in ipairs(list) do FillSlot(Slot(i), entry) end
-    for i = #list + 1, #slots do
+    local cells = SlotCells(view) or ns.Items(Keys(view), view.tab, search)
+    for i, cell in ipairs(cells) do
+        if cell == "gap" then
+            Slot(i):Hide()
+            Slot(i).entry = nil
+        else
+            FillSlot(Slot(i), cell)
+        end
+    end
+    for i = #cells + 1, #slots do
         slots[i]:Hide()
         slots[i].entry = nil
     end
-    content:SetHeight(math.max(1, math.ceil(#list / COLUMNS) * (SLOT + GAP)))
-    empty:SetText(#list == 0 and EmptyText(view) or "")
+    content:SetHeight(math.max(1, math.ceil(#cells / COLUMNS) * (SLOT + GAP)))
+    empty:SetText(#cells == 0 and EmptyText(view) or "")
     status:SetText(StatusText(view))
 
     for i, info in ipairs(TABS) do

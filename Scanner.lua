@@ -52,11 +52,14 @@ local function RememberItem(itemID, info)
 end
 
 -- Counts every item in these containers, and their slots: free and in all.
--- Nothing when the game can't be read.
-local function Read(containers, into)
+-- `list` gets each slot in the game's order: { itemID, count }, or false when
+-- empty ({} when something the game keeps secret is in it). Nothing when the
+-- game can't be read.
+local function Read(containers, into, list)
     local container = C_Container
     if not (container and container.GetContainerNumSlots and container.GetContainerItemInfo) then return end
     Wipe(into)
+    Wipe(list)
     local free, total = 0, 0
     for _, bag in ipairs(containers) do
         local ok, slots = pcall(container.GetContainerNumSlots, bag)
@@ -68,6 +71,9 @@ local function Read(containers, into)
             if type(itemID) == "number" and type(stack) == "number" and not ns.IsSecret(itemID) then
                 into[itemID] = (into[itemID] or 0) + stack
                 RememberItem(itemID, info)
+                list[total] = { itemID, stack }
+            else
+                list[total] = info and {} or false
             end
         end
     end
@@ -77,13 +83,13 @@ end
 local bankOpen = false
 
 local function ReadBags()
-    local slots = Read(BagContainers(), ns.char.bags)
+    local slots = Read(BagContainers(), ns.char.bags, ns.char.bagList)
     if slots then ns.char.bagsAt, ns.char.bagSlots = time(), slots end
 end
 
 -- At closing the bank's contents may already be gone, so it is only read open.
 local function ReadBank()
-    local slots = bankOpen and Read(BankContainers(), ns.char.bank)
+    local slots = bankOpen and Read(BankContainers(), ns.char.bank, ns.char.bankList)
     if slots then ns.char.bankAt, ns.char.bankSlots = time(), slots end
 end
 
